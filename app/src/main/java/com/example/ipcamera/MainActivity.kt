@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,7 +39,12 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -63,35 +69,41 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.ipcamera.motion.MotionDetector
+import com.example.ipcamera.motion.MotionMonitor
 import com.example.ipcamera.stream.JpegFrameAnalyzer
 import com.example.ipcamera.stream.MjpegServer
 import com.example.ipcamera.stream.NetworkUtils
 import com.example.ipcamera.ui.theme.IPCameraTheme
+import java.text.DateFormat
+import java.util.Date
 import java.util.concurrent.Executors
 
 class MainActivity : ComponentActivity() {
 
     // Lives as long as the activity; orientation changes don't recreate it (see manifest).
     private val server = MjpegServer(MjpegServer.DEFAULT_PORT)
+    private val motion by lazy { MotionMonitor(this) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
             IPCameraTheme {
-                IpCameraApp(server)
+                IpCameraApp(server, motion)
             }
         }
     }
 
     override fun onDestroy() {
         server.stop()
+        motion.shutdown()
         super.onDestroy()
     }
 }
 
 @Composable
-fun IpCameraApp(server: MjpegServer) {
+fun IpCameraApp(server: MjpegServer, motion: MotionMonitor) {
     val context = LocalContext.current
     var hasPermission by remember {
         mutableStateOf(
@@ -113,7 +125,7 @@ fun IpCameraApp(server: MjpegServer) {
             .background(Color.Black)
     ) {
         if (hasPermission) {
-            CameraStreamScreen(server)
+            CameraStreamScreen(server, motion)
         } else {
             PermissionScreen(onRequest = { launcher.launch(Manifest.permission.CAMERA) })
         }
@@ -140,7 +152,7 @@ private fun PermissionScreen(onRequest: () -> Unit) {
 }
 
 @Composable
-private fun CameraStreamScreen(server: MjpegServer) {
+private fun CameraStreamScreen(server: MjpegServer, motion: MotionMonitor) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val view = LocalView.current
@@ -148,6 +160,7 @@ private fun CameraStreamScreen(server: MjpegServer) {
     var streaming by remember { mutableStateOf(server.isRunning) }
     var ipAddresses by remember { mutableStateOf(NetworkUtils.localIpv4Addresses()) }
     val clients by server.clientCount.collectAsState()
+    val motionState by motion.state.collectAsState()
 
     val previewView = remember {
         PreviewView(context).apply {
@@ -183,7 +196,7 @@ private fun CameraStreamScreen(server: MjpegServer) {
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
                 .build()
-                .also { it.setAnalyzer(analysisExecutor, JpegFrameAnalyzer(server)) }
+                .also { it.setAnalyzer(analysisExecutor, JpegFrameAnalyzer(server, motion)) }
 
             try {
                 cameraProvider.unbindAll()
@@ -204,14 +217,24 @@ private fun CameraStreamScreen(server: MjpegServer) {
         }
     }
 
-    // Keep the screen on while streaming so the camera keeps running.
-    DisposableEffect(streaming) {
-        view.keepScreenOn = streaming
+    // Keep the screen on while streaming or watching for motion so the camera keeps running.
+    val keepAwake = streaming || motionState.enabled
+    DisposableEffect(keepAwake) {
+        view.keepScreenOn = keepAwake
         onDispose { view.keepScreenOn = false }
     }
 
     Box(Modifier.fillMaxSize()) {
         AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
+
+        if (motionState.enabled && motionState.motionNow) {
+            MotionBadge(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 16.dp)
+            )
+        }
 
         StatusCard(
             streaming = streaming,
@@ -236,6 +259,9 @@ private fun CameraStreamScreen(server: MjpegServer) {
                 }
             },
             onRefresh = { ipAddresses = NetworkUtils.localIpv4Addresses() },
+            motionState = motionState,
+            onMotionEnabled = motion::setEnabled,
+            onSensitivity = motion::setSensitivity,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
@@ -251,6 +277,9 @@ private fun StatusCard(
     urls: List<String>,
     onToggle: () -> Unit,
     onRefresh: () -> Unit,
+    motionState: MotionMonitor.State,
+    onMotionEnabled: (Boolean) -> Unit,
+    onSensitivity: (MotionDetector.Sensitivity) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val clipboard = LocalClipboardManager.current
@@ -337,6 +366,13 @@ private fun StatusCard(
                 }
             }
 
+            HorizontalDivider(
+                modifier = Modifier.padding(vertical = 12.dp),
+                color = Color(0x33FFFFFF)
+            )
+
+            MotionSection(motionState, onMotionEnabled, onSensitivity)
+
             Spacer(Modifier.size(16.dp))
 
             Button(
@@ -353,5 +389,71 @@ private fun StatusCard(
                 Text(if (streaming) "Stop streaming" else "Start streaming", fontWeight = FontWeight.SemiBold)
             }
         }
+    }
+}
+
+@Composable
+private fun MotionSection(
+    state: MotionMonitor.State,
+    onEnabled: (Boolean) -> Unit,
+    onSensitivity: (MotionDetector.Sensitivity) -> Unit,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Motion detection", color = Color.White, fontWeight = FontWeight.SemiBold)
+            Text(
+                text = when {
+                    !state.enabled -> "Save a photo when something moves"
+                    state.savedCount == 0 -> "Watching… photos go to Pictures/${MotionMonitor.ALBUM}"
+                    else -> "${state.savedCount} photo${if (state.savedCount == 1) "" else "s"} saved" +
+                        (state.lastMotionAt?.let {
+                            " · last " + DateFormat.getTimeInstance(DateFormat.MEDIUM).format(Date(it))
+                        } ?: "")
+                },
+                color = Color(0xFFB4B4B8),
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Switch(checked = state.enabled, onCheckedChange = onEnabled)
+    }
+
+    if (state.enabled) {
+        Spacer(Modifier.size(8.dp))
+        val options = MotionDetector.Sensitivity.entries
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            options.forEachIndexed { index, option ->
+                SegmentedButton(
+                    selected = state.sensitivity == option,
+                    onClick = { onSensitivity(option) },
+                    shape = SegmentedButtonDefaults.itemShape(index, options.size),
+                    colors = SegmentedButtonDefaults.colors(
+                        inactiveContainerColor = Color.Transparent,
+                        inactiveContentColor = Color.White,
+                    ),
+                    label = { Text(option.label) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MotionBadge(modifier: Modifier = Modifier) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .background(Color(0xE6E5484D), MaterialTheme.shapes.extraLarge)
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+    ) {
+        Box(
+            Modifier
+                .size(8.dp)
+                .background(Color.White, CircleShape)
+        )
+        Spacer(Modifier.width(8.dp))
+        Text("Motion detected", color = Color.White, fontWeight = FontWeight.SemiBold)
     }
 }
