@@ -22,7 +22,10 @@ object NetworkUtils {
                     else -> 2
                 }
                 for (addr in nif.inetAddresses) {
-                    if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                    // Skip loopback and 192.0.0.x (mobile-data CLAT address, not reachable on the LAN).
+                    if (addr is Inet4Address && !addr.isLoopbackAddress &&
+                        addr.hostAddress?.startsWith("192.0.0.") != true
+                    ) {
                         addr.hostAddress?.let { result += priority to it }
                     }
                 }
