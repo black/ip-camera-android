@@ -1,0 +1,98 @@
+# Builds a signed release APK and publishes it as a GitHub release.
+#
+# Trigger: push a version tag, e.g.
+#   git tag v1.1 && git push origin v1.1
+#
+# Required repository secrets (Settings → Secrets and variables → Actions):
+#   RELEASE_KEYSTORE_BASE64    base64 of the release .jks file
+#   RELEASE_KEYSTORE_PASSWORD  keystore password
+#   RELEASE_KEY_ALIAS          key alias
+#   RELEASE_KEY_PASSWORD       key password
+#
+# The APK is attached as `ip-camera.apk`, which is what the README download links expect.
+
+name: Release APK
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Work out version from tag
+        id: version
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          echo "name=${TAG#v}" >> "$GITHUB_OUTPUT"
+          # Increases with every workflow run, so each release can update the previous one.
+          echo "code=$(( 100 + GITHUB_RUN_NUMBER ))" >> "$GITHUB_OUTPUT"
+
+      - name: Restore signing key
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$RELEASE_KEYSTORE_BASE64" ]; then
+            echo "::error::RELEASE_KEYSTORE_BASE64 secret is missing. See the comment at the top of this workflow."
+            exit 1
+          fi
+          echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "RELEASE_KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+
+      - name: Build release APK
+        env:
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease --no-configuration-cache \
+            -PversionName="${{ steps.version.outputs.name }}" \
+            -PversionCode="${{ steps.version.outputs.code }}"
+
+      - name: Collect APK
+        run: |
+          APK=$(ls app/build/outputs/apk/release/*.apk | grep -v unsigned | head -n1)
+          if [ -z "$APK" ]; then
+            echo "::error::No signed APK was produced."
+            ls -R app/build/outputs/apk || true
+            exit 1
+          fi
+          cp "$APK" ip-camera.apk
+          sha256sum ip-camera.apk | tee ip-camera.apk.sha256
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: IP Camera ${{ github.ref_name }}
+          generate_release_notes: true
+          body: |
+            ### Download
+            **[ip-camera.apk](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/ip-camera.apk)** — Android 7.0+
+
+            Install: open the APK on your phone and allow installing from unknown sources if asked.
+            Updating: install over the previous version; saved motion photos are kept.
+          files: |
+            ip-camera.apk
+            ip-camera.apk.sha256
+
+      - name: Remove signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks"

@@ -1,7 +1,34 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
 }
+
+/**
+ * Release signing. Values come from environment variables (used by the GitHub Actions release
+ * workflow) or, for local builds, from a git-ignored `keystore.properties` in the project root:
+ *
+ *   storeFile=C:/path/to/release.jks
+ *   storePassword=...
+ *   keyAlias=...
+ *   keyPassword=...
+ *
+ * If neither is present, release builds are left unsigned.
+ */
+val keystoreProps = Properties().apply {
+    val f = rootProject.file("keystore.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+fun signingValue(env: String, prop: String): String? =
+    System.getenv(env)?.takeIf { it.isNotBlank() } ?: keystoreProps.getProperty(prop)
+
+val releaseStoreFile = signingValue("RELEASE_KEYSTORE_FILE", "storeFile")
+val hasReleaseSigning = releaseStoreFile != null && file(releaseStoreFile).exists()
+
+// Overridable from the command line / CI: -PversionCode=5 -PversionName=1.2.0
+val appVersionCode = (findProperty("versionCode") as String?)?.toIntOrNull() ?: 1
+val appVersionName = (findProperty("versionName") as String?) ?: "1.0"
 
 android {
     namespace = "com.example.ipcamera"
@@ -13,14 +40,26 @@ android {
         applicationId = "com.example.ipcamera"
         minSdk = 24
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseStoreFile!!)
+                storePassword = signingValue("RELEASE_KEYSTORE_PASSWORD", "storePassword")
+                keyAlias = signingValue("RELEASE_KEY_ALIAS", "keyAlias")
+                keyPassword = signingValue("RELEASE_KEY_PASSWORD", "keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
+            if (hasReleaseSigning) signingConfig = signingConfigs.getByName("release")
             optimization {
                 enable = true
                 packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")

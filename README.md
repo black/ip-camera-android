@@ -72,22 +72,36 @@ To install:
 <details>
 <summary>For maintainers: publishing a new APK</summary>
 
-The download links point to an asset named **`ip-camera.apk`** on the latest GitHub release, so keep that file name.
+Releases are built and published automatically by [`.github/workflows/release.yml`](.github/workflows/release.yml) when a version tag is pushed:
 
 ```bash
-# Build the APK
-./gradlew :app:assembleDebug        # or assembleRelease with your signing config
-
-# Copy it under the name the links expect
-cp app/build/outputs/apk/debug/app-debug.apk ip-camera.apk
-
-# Create the release and upload the APK (GitHub CLI)
-gh release create v1.0 ip-camera.apk --title "v1.0" --notes "IP Camera v1.0"
+git tag v1.1
+git push origin v1.1
 ```
 
-You can also create the release on GitHub under **Releases → Draft a new release** and attach `ip-camera.apk`.
+The workflow builds a signed release APK (version name taken from the tag), creates the GitHub release, and attaches **`ip-camera.apk`** plus its SHA-256 checksum. The README links always point to the newest release.
 
-Sign every release with the same key. Android refuses to install an update signed with a different key, so users would have to uninstall first and lose access to their saved photos in the app.
+**One-time setup:** add these repository secrets under **Settings → Secrets and variables → Actions**:
+
+| Secret | Value |
+|---|---|
+| `RELEASE_KEYSTORE_BASE64` | The release keystore (`.jks`), base64-encoded |
+| `RELEASE_KEYSTORE_PASSWORD` | Keystore password |
+| `RELEASE_KEY_ALIAS` | Key alias |
+| `RELEASE_KEY_PASSWORD` | Key password |
+
+**Signed builds on your own computer:** create a git-ignored `keystore.properties` in the project root:
+
+```properties
+storeFile=C:/path/to/release.jks
+storePassword=...
+keyAlias=...
+keyPassword=...
+```
+
+Then run `./gradlew :app:assembleRelease -PversionName=1.1 -PversionCode=101`.
+
+Never commit or lose the keystore. Android refuses to install an update signed with a different key.
 </details>
 
 ## Getting started
