@@ -4,12 +4,18 @@ Turn an Android phone into a Wi‑Fi security camera. The app streams the phone'
 
 Built with Kotlin, Jetpack Compose and CameraX. There's no cloud service, no account and no extra app to install on the viewing side: open a URL in any browser and watch.
 
+[![Download APK](https://img.shields.io/badge/Download-APK-3DDC84?logo=android&logoColor=white)](https://github.com/black/ip-camera-android/releases/latest/download/ip-camera.apk)
+[![Latest release](https://img.shields.io/github/v/release/black/ip-camera-android?label=latest)](https://github.com/black/ip-camera-android/releases/latest)
+
+**[⬇ Download the latest APK](https://github.com/black/ip-camera-android/releases/latest/download/ip-camera.apk)** · [All releases](https://github.com/black/ip-camera-android/releases)
+
 ---
 
 ## Contents
 
 - [Features](#features)
 - [Requirements](#requirements)
+- [Download](#download)
 - [Getting started](#getting-started)
 - [Using the app](#using-the-app)
 - [Watching the stream](#watching-the-stream)
@@ -48,7 +54,45 @@ Built with Kotlin, Jetpack Compose and CameraX. There's no cloud service, no acc
 
 Versions used: AGP 9.5.3, Kotlin 2.2.10, Compose BOM 2026.02.01, CameraX 1.5.1.
 
+## Download
+
+| | |
+|---|---|
+| **Latest APK** | [ip-camera.apk](https://github.com/black/ip-camera-android/releases/latest/download/ip-camera.apk) |
+| **All versions** | [Releases page](https://github.com/black/ip-camera-android/releases) |
+
+To install:
+
+1. Open the link above on your phone, or download it on a computer and copy the file to the phone.
+2. Tap the downloaded `ip-camera.apk`. If Android asks, allow your browser or file manager to **install unknown apps**.
+3. Open **IP Camera** and allow camera access.
+
+> Updating: install the new APK over the old one. Your saved motion photos are kept.
+
+<details>
+<summary>For maintainers: publishing a new APK</summary>
+
+The download links point to an asset named **`ip-camera.apk`** on the latest GitHub release, so keep that file name.
+
+```bash
+# Build the APK
+./gradlew :app:assembleDebug        # or assembleRelease with your signing config
+
+# Copy it under the name the links expect
+cp app/build/outputs/apk/debug/app-debug.apk ip-camera.apk
+
+# Create the release and upload the APK (GitHub CLI)
+gh release create v1.0 ip-camera.apk --title "v1.0" --notes "IP Camera v1.0"
+```
+
+You can also create the release on GitHub under **Releases → Draft a new release** and attach `ip-camera.apk`.
+
+Sign every release with the same key. Android refuses to install an update signed with a different key, so users would have to uninstall first and lose access to their saved photos in the app.
+</details>
+
 ## Getting started
+
+Just want to use the app? See [Download](#download). To build it yourself:
 
 ### Build and install from Android Studio
 
